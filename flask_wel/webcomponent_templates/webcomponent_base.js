@@ -107,17 +107,26 @@ class Item extends LitElement {
         {% if config.WEBCOMPONENT_LIGHT_DOM == true %}
         Object.defineProperty(this, 'shadowRoot', {value: document,});
         {% endif %}
+        this._get();
+    };
+    connectedCallback() {
+        super.connectedCallback();
+        // Listeners live only while the element is in the page: on
+        // the shared stream they would otherwise keep every element
+        // ever created (deleted items included) refetching forever.
+        this._listeners = new AbortController();
+        const signal = this._listeners.signal;
         var element = this // Capturing element in the update callback
         events.addEventListener("{{ ioupdate }}", function(event) {
             if (Number(event.data) == element.index)
                 element._get();
-        });
+        }, {signal});
         events.addEventListener("{{ iodelete }}", function(event) {
             if (Number(event.data) == element.index) {
                 element._deleted = true
                 element.delete_();
             }
-        });
+        }, {signal});
         // No replay on reconnect (no Last-Event-ID): refetch instead, so
         // updates missed while disconnected are not lost. Skip the
         // first open, the constructor already fetches.
@@ -126,9 +135,15 @@ class Item extends LitElement {
             if (opened)
                 element._get();
             opened = true;
-        });
-        this._get();
-    };
+        }, {signal});
+        if (this._connectedOnce)
+            this._get(); // updates missed while detached
+        this._connectedOnce = true;
+    }
+    disconnectedCallback() {
+        this._listeners.abort();
+        super.disconnectedCallback();
+    }
     static get styles() {
         return css`
         {% block style %}
@@ -210,33 +225,47 @@ class ItemList extends LitElement {
     constructor() {
         super();
         this.items = [];
-        const load = () =>
-            api('{{ base_url }}/all').then(indexes => this.items = indexes.items);
-        load();
+        this._load();
+    };
+    _load() {
+        api('{{ base_url }}/all').then(indexes => this.items = indexes.items);
+    }
+    connectedCallback() {
+        super.connectedCallback();
+        // As in Item: listeners only while in the page.
+        this._listeners = new AbortController();
+        const signal = this._listeners.signal;
         var items = this; // Capturing element in the update callback
         // Refetch the list on reconnect: creates/deletes missed while
         // disconnected have no replay. Skip the first open.
         let opened = !!events.__opened;
         events.addEventListener('open', function() {
             if (opened)
-                load();
+                items._load();
             opened = true;
-        });
+        }, {signal});
         events.addEventListener("{{ ioupdate }}", function(event) {
             const index_update = Number(event.data);
             if (!items.items.includes(index_update)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.push(index_update);
             }
-        });
+        }, {signal});
         events.addEventListener("{{ iodelete }}", function(event) {
             const index_deleted = Number(event.data);
             if (items.items.includes(index_deleted)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.splice(items.items.indexOf(index_deleted), 1);
             }
-        });
-    };
+        }, {signal});
+        if (this._connectedOnce)
+            this._load(); // creates/deletes missed while detached
+        this._connectedOnce = true;
+    }
+    disconnectedCallback() {
+        this._listeners.abort();
+        super.disconnectedCallback();
+    }
     static get styles() {
         return css`
         {% block list_style %}
