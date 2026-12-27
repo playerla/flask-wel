@@ -2,7 +2,7 @@ name: Upload Python Package
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'dev*' ]
 
 permissions:
   contents: write
@@ -19,8 +19,20 @@ jobs:
       id: check
       run: |
         git fetch --tags
-        GIT_TAG=v$(sed -n 's/version.*"\(0[^"]*\)"/\1/p' pyproject.toml)
+        VERSION=$(sed -n 's/version.*"\([0-9][^"]*\)"/\1/p' pyproject.toml)
+        GIT_TAG=v$VERSION
         echo "tag=$GIT_TAG" >> "$GITHUB_OUTPUT"
+        # Dev branches publish dev versions only, master publishes releases
+        # only: a mismatch means the version was not bumped for this branch,
+        # so skip instead of publishing the wrong kind of release.
+        case "$GITHUB_REF_NAME" in
+          dev*) case "$VERSION" in *.dev*) ;; *)
+            echo "$GITHUB_REF_NAME is a dev branch but version $VERSION is not a .dev version, nothing to publish"
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0;; esac;;
+          *) case "$VERSION" in *.dev*)
+            echo "$GITHUB_REF_NAME is not a dev branch but version $VERSION is a .dev version, nothing to publish"
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0;; esac;;
+        esac
         if git tag | grep -q "^$GIT_TAG$"; then
           echo "Tag $GIT_TAG already exists, nothing to publish"
           echo "publish=false" >> "$GITHUB_OUTPUT"
