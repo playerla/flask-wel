@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flask-wel"
-version = "0.2.4"
+version = "0.3.0.dev1"
 description = "Simple Webcomponents with flask"
 readme = "README.md"
 license = "MIT"
