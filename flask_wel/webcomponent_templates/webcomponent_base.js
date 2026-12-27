@@ -1,4 +1,15 @@
-const io_socket = io()
+// One EventSource per page, shared by every component module: browsers
+// cap HTTP/1.1 connections per host, so a stream per model would starve
+// the REST fetches. Event names carry the model (<element>.update).
+const events = window.__webcomponentEvents ??=
+    new EventSource('/webcomponent-events');
+// Remember on the shared stream whether it has ever opened, so an
+// element created after the first open still refetches on reconnect
+// (a per-element flag would mistake that reconnect for its first open).
+if (!events.__openTracked) {
+    events.__openTracked = true;
+    events.addEventListener('open', () => events.__opened = true);
+}
 
 const get_prop = (obj, key) => obj ? obj[key] : null;
 const api = async (endpoint, parameters= {} ) => {
@@ -96,19 +107,43 @@ class Item extends LitElement {
         {% if config.WEBCOMPONENT_LIGHT_DOM == true %}
         Object.defineProperty(this, 'shadowRoot', {value: document,});
         {% endif %}
+        this._get();
+    };
+    connectedCallback() {
+        super.connectedCallback();
+        // Listeners live only while the element is in the page: on
+        // the shared stream they would otherwise keep every element
+        // ever created (deleted items included) refetching forever.
+        this._listeners = new AbortController();
+        const signal = this._listeners.signal;
         var element = this // Capturing element in the update callback
-        io_socket.on("{{ ioupdate }}", function(index) {
-            if (index == element.index)
+        events.addEventListener("{{ ioupdate }}", function(event) {
+            if (Number(event.data) == element.index)
                 element._get();
-        });
-        io_socket.on("{{ iodelete }}", function(index) {
-            if (index == element.index) {
+        }, {signal});
+        events.addEventListener("{{ iodelete }}", function(event) {
+            if (Number(event.data) == element.index) {
                 element._deleted = true
                 element.delete_();
             }
-        });
-        this._get();
-    };
+        }, {signal});
+        // No replay on reconnect (no Last-Event-ID): refetch instead, so
+        // updates missed while disconnected are not lost. Skip the
+        // first open, the constructor already fetches.
+        let opened = !!events.__opened;
+        events.addEventListener('open', function() {
+            if (opened)
+                element._get();
+            opened = true;
+        }, {signal});
+        if (this._connectedOnce)
+            this._get(); // updates missed while detached
+        this._connectedOnce = true;
+    }
+    disconnectedCallback() {
+        this._listeners.abort();
+        super.disconnectedCallback();
+    }
     static get styles() {
         return css`
         {% block style %}
@@ -190,21 +225,47 @@ class ItemList extends LitElement {
     constructor() {
         super();
         this.items = [];
+        this._load();
+    };
+    _load() {
         api('{{ base_url }}/all').then(indexes => this.items = indexes.items);
+    }
+    connectedCallback() {
+        super.connectedCallback();
+        // As in Item: listeners only while in the page.
+        this._listeners = new AbortController();
+        const signal = this._listeners.signal;
         var items = this; // Capturing element in the update callback
-        io_socket.on("{{ ioupdate }}", function(index_update) {
+        // Refetch the list on reconnect: creates/deletes missed while
+        // disconnected have no replay. Skip the first open.
+        let opened = !!events.__opened;
+        events.addEventListener('open', function() {
+            if (opened)
+                items._load();
+            opened = true;
+        }, {signal});
+        events.addEventListener("{{ ioupdate }}", function(event) {
+            const index_update = Number(event.data);
             if (!items.items.includes(index_update)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.push(index_update);
             }
-        });
-        io_socket.on("{{ iodelete }}", function(index_deleted) {
+        }, {signal});
+        events.addEventListener("{{ iodelete }}", function(event) {
+            const index_deleted = Number(event.data);
             if (items.items.includes(index_deleted)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.splice(items.items.indexOf(index_deleted), 1);
             }
-        });
-    };
+        }, {signal});
+        if (this._connectedOnce)
+            this._load(); // creates/deletes missed while detached
+        this._connectedOnce = true;
+    }
+    disconnectedCallback() {
+        this._listeners.abort();
+        super.disconnectedCallback();
+    }
     static get styles() {
         return css`
         {% block list_style %}

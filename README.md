@@ -60,9 +60,15 @@ It loads the component, then use the elements —
 `<todo-item index=1>` shows todo of index=1 from database.
 
 Webcomponents displayed on pages update live while data is cached in `sessionStorage`.
+Live updates stream over SSE (`/webcomponent-events`, one worker);
+serve with gevent so each stream is a greenlet, not a thread:
+
+```sh
+pip install 'flask-wel[gevent]'
+gunicorn --worker-class gevent --workers 1 app:app
+```
 
 ```html
-<script src="{{ url_for('todo-item.static', filename='socketio-4.1.2.js') }}"></script>
 <script src="{{ url_for('todo-item.static', filename='element.js') }}"></script>
 <script type="module" src="{{ url_for('todo-item.webcomponent') }}"></script>
 <ul-todo-item></ul-todo-item><form-todo-item></form-todo-item>
