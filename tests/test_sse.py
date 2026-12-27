@@ -16,6 +16,7 @@ def client():
 def test_sse_stream_receives_update_event(client):
     stream = client.get('/webcomponent-events', buffered=False)
     assert stream.mimetype == 'text/event-stream'
+    assert stream.headers['Cache-Control'] == 'no-cache, no-transform'
     chunks = stream.iter_encoded()
     assert next(chunks) == b': connected\n\n'
 
