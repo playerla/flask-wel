@@ -114,7 +114,10 @@ def init_webcomponent(app, sqlAlchemydb=None):
                          endpoint='webcomponent_events',
                          view_func=lambda: Response(
                              _events(), mimetype='text/event-stream',
-                             headers={'Cache-Control': 'no-cache',
+                             # no-transform: a compressing proxy (e.g.
+                             # Render's load balancer) must not hold small
+                             # events in its compressor buffer.
+                             headers={'Cache-Control': 'no-cache, no-transform',
                                       # Disable proxy buffering (nginx).
                                       'X-Accel-Buffering': 'no'}))
 
