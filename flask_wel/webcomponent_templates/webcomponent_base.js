@@ -22,6 +22,14 @@ const api = async (endpoint, parameters= {} ) => {
         throw e
     };
 }
+// Indexes a list just seeded from /dump: their elements render from
+// cache instead of each fetching itself (load and reconnect were
+// N+1 requests). Consumed on first use, so later refetches stay fresh.
+// dumpLoad lets elements wait for that one request on reconnect
+// instead of fetching in parallel with it.
+const seeded = new Set();
+let dumpLoad = null;
+let dumped = null; // indexes in the last /dump, to skip deleted items
 const get = async (index) => {
     return api('{{ base_url }}/'+index).then(item => {
         if (item)
@@ -81,6 +89,8 @@ class Item extends LitElement {
             const cached_json = JSON.parse(sessionStorage.getItem('{{ component_name }}.'+this.index))
             if (cached_json)
                 this._set(cached_json)
+            if (seeded.delete(Number(this.index)))
+                return; // just seeded by a list /dump, cache is fresh
             get(this.index).then(item => {
                 if(item)
                     this._set(item);
@@ -132,7 +142,15 @@ class Item extends LitElement {
         // first open, the constructor already fetches.
         let opened = !!events.__opened;
         events.addEventListener('open', function() {
-            if (opened)
+            // A list on the page reloads via one /dump and seeds the
+            // cache; wait for it instead of every element fetching.
+            // Without a list, refetch this element as before.
+            if (opened && dumpLoad)
+                dumpLoad.then(() => {
+                    if (!dumped || dumped.has(Number(element.index)))
+                        element._get();
+                });
+            else if (opened)
                 element._get();
             opened = true;
         }, {signal});
@@ -228,7 +246,26 @@ class ItemList extends LitElement {
         this._load();
     };
     _load() {
-        api('{{ base_url }}/all').then(indexes => this.items = indexes.items);
+        if (dumpLoad)
+            return dumpLoad;
+        // One /dump seeds every item's cache; /all + one GET per item
+        // was N+1 requests on load and on every reconnect. External
+        // APIs without /dump fall back to /all.
+        dumpLoad = api('{{ base_url }}/dump').then(dump => {
+            if (!Array.isArray(dump?.items))
+                return api('{{ base_url }}/all').then(indexes => {
+                    dumped = new Set(indexes.items);
+                    this.items = indexes.items;
+                });
+            dumped = new Set(dump.items.map(item => item.index));
+            dump.items.forEach(item => {
+                sessionStorage.setItem(
+                    '{{ component_name }}.'+item.index, JSON.stringify(item));
+                seeded.add(item.index);
+            });
+            this.items = dump.items.map(item => item.index);
+        }).finally(() => dumpLoad = null);
+        return dumpLoad;
     }
     connectedCallback() {
         super.connectedCallback();
@@ -246,6 +283,7 @@ class ItemList extends LitElement {
         }, {signal});
         events.addEventListener("{{ ioupdate }}", function(event) {
             const index_update = Number(event.data);
+            seeded.delete(index_update); // seed predates this update
             if (!items.items.includes(index_update)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.push(index_update);
@@ -253,6 +291,7 @@ class ItemList extends LitElement {
         }, {signal});
         events.addEventListener("{{ iodelete }}", function(event) {
             const index_deleted = Number(event.data);
+            seeded.delete(index_deleted);
             if (items.items.includes(index_deleted)) {
                 items.requestUpdate('items', [...items.items]);
                 items.items.splice(items.items.indexOf(index_deleted), 1);
