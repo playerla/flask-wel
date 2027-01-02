@@ -1,104 +1,113 @@
 .. _introduction:
 
 Quick Start
-===================================================
+===========
+
+Install the SSE dev release (exact pin: pip skips pre-releases
+otherwise), with the gevent extra for serving:
 
 .. code-block:: shell
 
-    pip install flask-wel
+    pip install 'flask-wel[gevent]==0.3.0.dev3'
 
 Example: Todo App
-===================================================
+-----------------
 
-Define the todo component in jinja html template
+Define the component view in a Jinja template, ``templates/todo.html``
+(element ``<todo-item>``):
 
 .. code-block:: jinja
 
     {% extends "webcomponent_base.js" %}
-
-
-    {% block render %}
-    <input type="checkbox">${ this.todo }
-    {% endblock %}
-
-
+    {% block render %}${this.todo}{% endblock %}
     {% block form %}
     <form onsubmit="return false;">
-        <input type="text" id="todo" value="task">
-        <button id="submit-button" @click="${ this.add_event }">Add</button>
+      <input id="todo"><button @click="${this.add_event}">Add</button>
     </form>
     {% endblock %}
 
-
-Create  Flask application, configure your element and run it
+Create the Flask application and register the component:
 
 .. code-block:: python
 
+    from flask import render_template
+    from flask_wel.webcomponent_base import FlaskWelApp, db
+
     class Todo(db.Model):
-        """Todo webcomponent model"""
         todo = db.Column(db.String(80))
 
     class TodoApp(FlaskWelApp):
         def __init__(self):
-            super(TodoApp, self).__init__(__name__)
-            # Register <todo-item> webcomponent to use /todo/ endpoint blueprint and custom render from todo.html jinja template
+            super().__init__(__name__)
             self.register_blueprint(Todo.configure_blueprint())
-            # TodoApp main page
-            self.add_url_rule('/', "TodoApp", lambda : render_template('todoapp.html'))
+            self.add_url_rule('/', 'index',
+                              lambda: render_template('app.html'))
 
-    TodoApp().runApp()
+    app = TodoApp()
 
-Keep control of your dependencies
+Load the component in ``templates/app.html``, then use the elements:
+``<ul-todo-item>`` lists all, ``<form-todo-item>`` is the add form,
+``<todo-item index=1>`` shows the todo of index 1:
 
-.. code-block:: jinja
+.. code-block:: html
 
-    <script src="{{url_for('todo-item.static', filename='socketio-4.1.2.js')}}"></script>
-    <script src="{{url_for('todo-item.static', filename='element.js')}}"></script>
-    <script type="module" src="{{url_for('todo-item.webcomponent')}}"></script>
+    <script src="{{ url_for('todo-item.static', filename='element.js') }}"></script>
+    <script type="module" src="{{ url_for('todo-item.webcomponent') }}"></script>
+    <ul-todo-item></ul-todo-item><form-todo-item></form-todo-item>
 
-Full example at https://github.com/playerla/flask-wel-todoapp/ and
-project demo at https://github.com/playerla/flask-wel/blob/master/app.py
+Serve with one gevent worker, so each SSE stream is a greenlet, not
+a thread (subscribers live in this process; scaling the DB/API out
+is the developer's side):
+
+.. code-block:: shell
+
+    gunicorn --worker-class gevent --workers 1 app:app
+
+Full example: https://github.com/playerla/flask-wel-todoapp
+(live: https://flask-wel-todoapp.onrender.com)
 
 How it works
-===================================================
+============
 
-The model of the component - the Python class - is used to auto generated all the stuff when configure it with :meth:`webcomponent_base.IndexModel.configure_blueprint`.
-The next html tags are then available:
+:meth:`webcomponent_base.IndexModel.configure_blueprint` derives the
+element name, base URL and template from the model class. For base
+``/todo`` it generates:
 
-- <`componentname`> : The component html tag to use in .html
-- <ul-`componentname`> : A dynamic list of all the components
-- <form-`componentname`> : A Form to add new component or modify one
+- ``GET /todo.js`` : the generated Lit component module
+  (``url_for('todo-item.webcomponent')``)
+- ``GET /todo/<index>`` : one item as JSON
+- ``POST /todo`` : create, or update when ``index`` is set (JSON)
+- ``DELETE /todo/<index>``
+- ``GET /todo/all`` : all indexes
+- ``GET /todo/dump`` : all items in one response; the list component
+  seeds from it on load and reconnect, instead of one GET per item
 
-Generate a Rest API
-----------------------
-Register the component blueprint which contains the next JSON endpoints:
+Missing items answer JSON 404, a non-JSON POST answers JSON 400.
 
-- GET  `/componentname` : The component implementation - a static javascript module. You can get it via url_for('componentname.webcomponent')
-- GET  `/componentname/all` : The list of all components indexes in database
-- GET  `/componentname/<int:index>` : The component with the primary key `index`
-- DELETE  `/componentname/<int:index>` : The component with the primary key `index`
-- POST `/componentname` : The JSON new user or the user to modify if `index` key is set
-- GET `/componentname/dump` : The full dump of the database. Performance warning: use once and only if you planned to go offline. 
+Server logic is yours: override ``get``, ``post`` or ``delete`` on
+the model for auth, validation, ... or serve the API yourself with
+``Todo.configure_blueprint(external_url='/api/todo')`` (see
+``apiBluePrint`` in ``app.py``).
 
-You can overwrite IndexModel class methods :meth:`get()`, :meth:`post()`, :meth:`delete()` and :meth:`get_all()` to implement your own API.
-An external URL could also be specified to replace `/componentname` for these four API endpoints. See :meth:`webcomponent_base.IndexModel.configure_blueprint()`
+Live updates over SSE
+=====================
 
-Integrate lit-element in Flask jinja
-------------------------------------
-The webcomponent inherit from lit-element, business methods have to be overwritten in the jinja template extending `webcomponent_base.js`. Following blocks are available :
+Writes stay REST. After a POST/DELETE commits, the server publishes
+``<element>.update`` or ``<element>.delete`` on the shared
+``/webcomponent-events`` stream (one ``EventSource`` per page); the
+event data is the item index, and the component refetches itself.
+On reconnect, the list reloads from ``/dump`` in one request, so
+changes missed while disconnected are reconciled.
 
-- `render` : the HTML view of the component
-- `style` : CSS for the component - Global CSS is ignored with shadow DOM
-- `form` : an html form which can be used to create component or modify one
-- `style_form` : CSS for the form - by default ItemForm inerit the first `style` block
+App code can listen too, e.g. to refresh a table. ``e.data`` is the
+item index:
 
-Update html on server side data changes
----------------------------------------
-A socketio message is sent by the server to the component JS module after a POST request completes. Something like `<class '__main__.User'>update`: name is
-cls+'update' where cls is your python component class. The message is the new or updated index, then the component updates itself with a GET call.
+.. code-block:: javascript
 
-Cache and update strategy
----------------------------------------
-:meth:`Item._get()` read cache before any network request. If the key `webcomponent-item.index` matches then it is used.
-GET `/componentname/<int:index>` and POST `/componentname/<int:index>` update the local sessionStorage cache on fetch success.
-You could populate sessionStorage with GET `/componentname/dump` before loading your webcomponent.js, to write an offline application.
+    const events = new EventSource("/webcomponent-events");
+    events.addEventListener("todo.update", e => {
+      const index = e.data;
+      // refetch /todo/<index> and update your view
+    });
+
+Item data is cached in ``sessionStorage`` between updates.
