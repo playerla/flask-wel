@@ -1,86 +1,54 @@
 .. _web_component_base_js:
 
-Webcomponent\_base JS module
-============================
+Webcomponent_base JS module
+===========================
 
-This module requires the SocketIO library to be loaded
-:code:`<script src="//cdnjs.cloudflare.com/ajax/libs/socket.io/2.2.0/socket.io.js"></script>`
+Generated per component from ``webcomponent_base.js``; no socket
+library to load. Live updates arrive over the shared
+``/webcomponent-events`` Server-Sent Events stream: one
+``EventSource`` per page, event names ``<element>.update`` /
+``<element>.delete``, ``e.data`` is the item index (see
+:ref:`introduction`).
 
 .. class:: Item
 
     .. method:: Item.newItem(properties)
         :async:
 
-        Create the new item on the backend. Use POST endpoint.
-        (Extends constructor method which doesn't support parameters, use it directly after document.createElement call)
-
-        :param string properties: The properties dict to create the new item.
-        :return: The webcomponent item with its database index set.
+        Create the item on the backend (POST). Use directly after
+        ``document.createElement``; the constructor takes no
+        parameters.
 
     .. method:: Item.set()
 
-        Update this item on the backend. Use POST endpoint to send the instance properties values.
+        Update the item on the backend (POST of its properties).
 
     .. method:: Item.delete_()
 
-        Delete this item on the backend and frontend. Use DELETE on 'endpoint/<index>' resource.
+        Delete the item on the backend (DELETE) and the frontend.
 
-.. raw:: html
-
-    <hr width=50 size=10>
-
-Example usage:
-
-`example-item` is your component name. "Custom element names require a dash to be used in them; they can't be single words." (mozilla.org)
-
-.. code-block:: html
-   :linenos:
-
-   <example-item index=2></example-item>
-
-
-
+Example: ``<example-item index=2></example-item>``
 
 .. class:: ItemForm
 
-    .. method:: ItemForm.change_event()
-
-        Call it after form validation to update the element.
-        It set properties from input field with the corresponding id. For example an input with id 'email' will set the email property.
-
     .. method:: ItemForm.add_event()
 
-        Call it after form validation to create a new orphan :class:`Item`. 
-        Construct and post the element to the Backend with :meth:`Item.newItem()`.
-        Fire an item-created event with the newly created item: `document.getElementById('item-form').addEventListener('item-created', (e) => e.detail);`
+        Create an orphan :class:`Item` from the form inputs (input id
+        = property name) and POST it. Fires ``item-created`` with
+        the new item as ``e.detail``.
 
-.. raw:: html
+    .. method:: ItemForm.change_event()
 
-    <hr width=50 size=10>
+        POST the form inputs as an update of the current item.
 
-Example usage:
-
-.. code-block:: html
-   :linenos:
-
-   <form-example-item></form-example-item>
-
-
-
+Example: ``<form-example-item></form-example-item>``
 
 .. class:: ItemList
 
-   .. attribute:: items[]
+    .. attribute:: items[]
 
-        A dynamic list of your component
+        The dynamic list of components. Seeds from ``/dump`` in one
+        request on load and reconnect (falling back to ``/all`` for
+        external APIs without ``/dump``).
 
-.. raw:: html
-
-    <hr width=50 size=10>
-
-Example usage:
-
-.. code-block:: html
-   :linenos:
-
-   <ul-example-item></ul-example-item>
+Example: ``<ul-example-item></ul-example-item>``

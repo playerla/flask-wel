@@ -92,16 +92,17 @@ def _events():
 def init_webcomponent(app, sqlAlchemydb=None):
     """Init webcomponent with external dependancies
 
-    Args:
-        app (Flask): Init webcomponent with App.config values
-        sqlAlchemydb (SQLAlchemy): Your database storing webcomponent state has to be
-            instanciated with SQLAlchemy(app, model_class=IndexModel).
+    ``app`` is the Flask app. ``sqlAlchemydb``, when given, is your
+    database storing webcomponent state, instanciated with
+    SQLAlchemy(app, model_class=IndexModel).
 
     Registers the shared SSE stream at /webcomponent-events.
 
-    App code can listen too, e.g. to refresh a table:
+    App code can listen too, e.g. to refresh a table::
+
         const events = new EventSource("/webcomponent-events");
         events.addEventListener("todo.update", e => { ... });
+
     e.data is the item index. Components already share one stream
     per page; an app listener opening its own is fine at this scale.
     """
